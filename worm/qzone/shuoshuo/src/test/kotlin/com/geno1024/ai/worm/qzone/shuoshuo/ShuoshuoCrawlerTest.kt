@@ -155,6 +155,31 @@ class ShuoshuoCrawlerTest {
     }
 
     @Test
+    fun `js challenge page reports its url instead of a fake login loss`(@TempDir temp: File) = runBlocking {
+        val challenge = """<!DOCTYPE html><html><head><script>var i=location.href;""" +
+            """var v=window.btoa?window.btoa(window.encodeURIComponent(i)):'';""" +
+            """with(document)write('')</script></head><body></body></html>"""
+        val http = FakeHttp(challenge)
+        val crawler = ShuoshuoCrawler(http, File(temp, "cache"), downloadDelayMs = 0)
+        val report = crawler.collect(CrawlRequest("12345"), session, DirectoryMediaSink(File(temp, "media")))
+
+        assertEquals(http.lastUrl, report.browserCheckUrl)
+        assertEquals(0, report.items.size)
+        assertTrue(report.warnings.single().contains("网页校验"))
+    }
+
+    @Test
+    fun `plain html login page also offers the web check`(@TempDir temp: File) = runBlocking {
+        val http = FakeHttp("<!doctype html><html><body>请先登录</body></html>")
+        val crawler = ShuoshuoCrawler(http, File(temp, "cache"), downloadDelayMs = 0)
+        val report = crawler.collect(CrawlRequest("12345"), session, DirectoryMediaSink(File(temp, "media")))
+
+        assertEquals(http.lastUrl, report.browserCheckUrl)
+        assertEquals(0, report.items.size)
+        assertTrue(report.warnings.single().contains("HTML"))
+    }
+
+    @Test
     fun `incremental crawl stops at the watermark and explains the early stop`(@TempDir temp: File) = runBlocking {
         val since = 1_700_000_000L
         val freshPage = (1..20).joinToString(",") { i ->

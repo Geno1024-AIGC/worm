@@ -152,6 +152,27 @@ class AlbumCrawlerTest {
     }
 
     @Test
+    fun `js challenge on a photo page stops with the checkable url`(@TempDir temp: File) = runBlocking {
+        val challenge = """<!DOCTYPE html><html><head><script>var i=location.href;""" +
+            """var v=window.btoa?window.btoa(window.encodeURIComponent(i)):'';""" +
+            """with(document)write('')</script></head><body></body></html>"""
+        val http = FakeHttp { url ->
+            if ("fcg_list_album_v3" in url) {
+                """{"code":0,"data":{"albumsInUser":1,"totalInPage":1,"nextPageStart":1,""" +
+                    """"albumListModeSort":[{"id":"A","name":"A","total":2}]}};"""
+            } else {
+                challenge
+            }
+        }
+        val crawler = AlbumCrawler(http, File(temp, "cache"), pageSize = 2, downloadDelayMs = 0)
+        val report = crawler.collect(CrawlRequest("12345"), session, DirectoryMediaSink(File(temp, "media")))
+
+        assertTrue(report.browserCheckUrl?.contains("cgi_list_photo") == true)
+        assertEquals(0, report.items.size)
+        assertTrue(report.warnings.single().contains("网页校验"))
+    }
+
+    @Test
     fun `permission errors are warnings and missing viewer fails clearly`(@TempDir temp: File) = runBlocking {
         val denied = FakeHttp { """{"code":-4009,"message":"no access"}""" }
         val crawler = AlbumCrawler(denied, File(temp, "cache"), downloadDelayMs = 0)

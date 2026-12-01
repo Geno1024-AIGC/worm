@@ -1,6 +1,7 @@
 package com.geno1024.ai.worm.android.site
 
 import android.webkit.CookieManager
+import java.net.URI
 
 /**
  * WebView is the only login UI we need: the crawlers take a flat name→value map,
@@ -47,11 +48,20 @@ object SiteCookies {
         Site.FACEBOOK -> listOf("facebook.com")
     }
 
-    fun read(site: Site): Map<String, String> {
+    /** True when [url] belongs to [site]; used to read cookies written on a deep path. */
+    fun matches(site: Site, url: String): Boolean {
+        val host = runCatching { URI(url).host }.getOrNull()?.lowercase() ?: return false
+        return domains(site).any { host == it || host.endsWith(".$it") }
+    }
+
+    /**
+     * [extraUrls] are read on top of the site's roots: a check page can scope its cookie
+     * to its own path, which a root-URL read would not see.
+     */
+    fun read(site: Site, extraUrls: List<String> = emptyList()): Map<String, String> {
         val manager = CookieManager.getInstance()
         val jar = LinkedHashMap<String, String>()
-        val urls = urls(site)
-        for (url in urls) {
+        for (url in urls(site) + extraUrls) {
             val raw = manager.getCookie(url) ?: continue
             for (part in raw.split(';')) {
                 val entry = part.trim()

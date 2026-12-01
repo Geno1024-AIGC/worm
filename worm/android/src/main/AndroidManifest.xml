@@ -45,6 +45,11 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".WebCheckActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Private media is shared read-only with the system video player. -->
         <provider
             android:name="androidx.core.content.FileProvider"

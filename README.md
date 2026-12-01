@@ -109,6 +109,13 @@ Qzone 相册接口的 `hostUin` 是相册主人（抓取目标），`uin` 必须
 照片列表按 `totalInPage`/`nextPageStart` 翻页并带 `Referer`/`Origin`。`-3000`/`-4002` 才是登录态失效，
 `-4009`/`-10805` 只表示没有权限访问该空间或相册，会作为警告而不是「登录有问题」上报。
 
+Qzone 还会在风控时返回一个 HTTP 200 的 JS 校验页（`location.href` + `window.btoa(window.encodeURIComponent(...))`），
+脚本会算出 token 写入 Cookie 再跳转。JVM 和 `HttpURLConnection` 都不执行脚本，所以爬虫不会把它当成登录失效：
+说说/相册会停下列表，并在 `CrawlReport.browserCheckUrl` 中带上该地址。Android app 会显示「需要网页校验」
+卡片，点「打开校验页」在内置 WebView 里让页面执行 JS（有滑块/验证码也可直接完成），返回后刷新 Cookie 再重抓；
+这次没跑完的列表不会推进增量水位，重抓仍会覆盖漏掉的页。CLI 则在警告里打印该地址，用浏览器打开并重新导入
+Cookie 后重跑。
+
 ## Android app
 
 Compose Material 3 单 Activity 应用，爬虫通过 `Crawler` 接口直接复用，没有第二条解析实现。

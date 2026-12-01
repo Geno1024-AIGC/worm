@@ -33,6 +33,13 @@ object Jsonp {
 }
 
 /**
+ * True when a body is a page (HTML/XML) rather than the JSON/JSONP the endpoint
+ * promises: login redirects, captcha SVGs and risk-control pages all land here.
+ */
+fun isMarkupBody(body: String): Boolean =
+    body.trimStart().removePrefix("\uFEFF").startsWith("<")
+
+/**
  * A short, user-facing reason a response is not the JSON/JSONP the endpoint should
  * return. QQ answers captcha/risk pages as SVG or HTML with HTTP 200, which otherwise
  * surfaces as a cryptic "illegal character at 24" from the JSON parser.

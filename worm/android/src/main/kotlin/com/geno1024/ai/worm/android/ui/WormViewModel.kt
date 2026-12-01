@@ -74,6 +74,9 @@ data class UiState(
     val history: List<HistoryEntry> = emptyList(),
     val historySelection: Set<String> = emptySet(),
     val historyStatus: String? = null,
+    /** URL of a JS/browser check the last run was stopped by; open it in a WebView. */
+    val browserCheckUrl: String? = null,
+    val browserCheckStatus: String? = null,
 ) {
     val cookies: Map<String, String>
         get() = when (source.site) {
@@ -160,12 +163,17 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshCookies() {
+        // A check page may have written its cookie only for its own deep path, so read
+        // that exact URL too (and only for the site it belongs to).
+        val checkUrl = _state.value.browserCheckUrl
+        fun extra(site: Site): List<String> =
+            if (checkUrl != null && SiteCookies.matches(site, checkUrl)) listOf(checkUrl) else emptyList()
         _state.update {
             it.copy(
-                qqCookies = SiteCookies.read(Site.QQ),
-                zhihuCookies = SiteCookies.read(Site.ZHIHU),
-                weiboCookies = SiteCookies.read(Site.WEIBO),
-                facebookCookies = SiteCookies.read(Site.FACEBOOK),
+                qqCookies = SiteCookies.read(Site.QQ, extra(Site.QQ)),
+                zhihuCookies = SiteCookies.read(Site.ZHIHU, extra(Site.ZHIHU)),
+                weiboCookies = SiteCookies.read(Site.WEIBO, extra(Site.WEIBO)),
+                facebookCookies = SiteCookies.read(Site.FACEBOOK, extra(Site.FACEBOOK)),
             )
         }
     }
@@ -251,6 +259,8 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
                 lastRun = null,
                 forceAll = false,
                 upgradeZhihuImages = false,
+                browserCheckUrl = null,
+                browserCheckStatus = null,
             )
         }
         refreshLastRun()
@@ -302,6 +312,7 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
                 it.copy(
                     running = true, progress = null, warnings = emptyList(), result = null,
                     resume = null, error = null, historyStatus = null,
+                    browserCheckUrl = null, browserCheckStatus = null,
                 )
             }
             try {
@@ -315,7 +326,14 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
                 )
                 refreshLastRun()
                 refreshHistory()
-                _state.update { it.copy(running = false, result = outcome.text, warnings = outcome.warnings) }
+                _state.update {
+                    it.copy(
+                        running = false,
+                        result = outcome.text,
+                        warnings = outcome.warnings,
+                        browserCheckUrl = outcome.browserCheckUrl,
+                    )
+                }
             } catch (e: Exception) {
                 _state.update {
                     it.copy(
@@ -345,15 +363,19 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
                 it.copy(
                     running = true, progress = null, warnings = emptyList(), result = null,
                     resume = null, error = null, historyStatus = null,
+                    browserCheckUrl = null, browserCheckStatus = null,
                 )
             }
             val lines = mutableListOf<String>()
             val warnings = mutableListOf<String>()
             var failed = 0
-            selected.forEachIndexed { index, entry ->
+            var attempted = 0
+            var pausedUrl: String? = null
+            for ((index, entry) in selected.withIndex()) {
                 _state.update {
                     it.copy(historyStatus = "更新历史 ${index + 1}/${selected.size}：${entry.subject}")
                 }
+                attempted++
                 try {
                     val outcome = performCrawl(
                         source = entry.source,
@@ -364,6 +386,12 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
                     )
                     lines += outcome.text
                     warnings += outcome.warnings
+                    // Every target on the same site will hit the same wall; stop here and
+                    // let the user finish the web check before replaying the rest.
+                    if (outcome.browserCheckUrl != null) {
+                        pausedUrl = outcome.browserCheckUrl
+                        break
+                    }
                 } catch (e: Exception) {
                     failed++
                     warnings += "${entry.subject} 更新失败：" +
@@ -377,15 +405,33 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
                     running = false,
                     progress = null,
                     historyStatus = null,
-                    result = "更新历史：成功 ${selected.size - failed} 个，失败 $failed 个" +
-                        if (lines.isEmpty()) "" else "\n" + lines.joinToString("\n"),
+                    result = "更新历史：成功 ${attempted - failed} 个，失败 $failed 个" +
+                        (if (pausedUrl != null) {
+                            "，剩余 ${selected.size - attempted} 个暂停（需先完成网页校验）"
+                        } else {
+                            ""
+                        }) +
+                        (if (lines.isEmpty()) "" else "\n" + lines.joinToString("\n")),
                     warnings = warnings.distinct(),
+                    browserCheckUrl = pausedUrl,
                 )
             }
         }
     }
 
-    private data class CrawlOutcome(val text: String, val warnings: List<String>)
+    /** Called when the in-app check WebView closes: its cookies are the point of the trip. */
+    fun onBrowserCheckFinished() {
+        refreshCookies()
+        _state.update {
+            it.copy(browserCheckStatus = "已刷新网页 Cookie；请重新抓取。")
+        }
+    }
+
+    private data class CrawlOutcome(
+        val text: String,
+        val warnings: List<String>,
+        val browserCheckUrl: String? = null,
+    )
 
     /** One crawl run shared by the main button and the history updater. */
     private suspend fun performCrawl(
@@ -421,15 +467,20 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
         )
         val seen = (stamp?.seenIds.orEmpty() + report.items.map { it.identity() })
             .distinct().takeLast(SEEN_ID_LIMIT)
-        journal.record(
-            CrawlStamp(crawler.id, keySubject, System.currentTimeMillis() / 1000, report.newestItemAt, seen),
-        )
+        // A run stopped by a web check did not finish the list. Advancing the watermark
+        // would make the skipped pages look crawled, so keep the previous stamp instead.
+        if (report.browserCheckUrl == null) {
+            journal.record(
+                CrawlStamp(crawler.id, keySubject, System.currentTimeMillis() / 1000, report.newestItemAt, seen),
+            )
+        }
         queue.clear()
         val fresh = report.saved.count { !it.existed }
         val existing = report.saved.count { it.existed }
         val text = "${if (since == null) "全量" else "增量"}抓取 $displayName：发现 ${report.items.size} 项，" +
-            "新下载 $fresh 项，已存在 $existing 项，跳过 ${report.items.size - report.saved.size} 项"
-        return CrawlOutcome(text, (liveWarnings + report.warnings).distinct())
+            "新下载 $fresh 项，已存在 $existing 项，跳过 ${report.items.size - report.saved.size} 项" +
+            (if (report.browserCheckUrl != null) "；列表未跑完（需网页校验）" else "")
+        return CrawlOutcome(text, (liveWarnings + report.warnings).distinct(), report.browserCheckUrl)
     }
 
     /** Checkpoints the discovered batch and drops each settled asset from the queue. */

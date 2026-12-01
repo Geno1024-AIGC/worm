@@ -3,6 +3,7 @@ package com.geno1024.ai.worm.core.qzone
 import com.geno1024.ai.worm.core.CrawlException
 import com.geno1024.ai.worm.core.CrawlSession
 import com.geno1024.ai.worm.core.Jsonp
+import com.geno1024.ai.worm.core.isMarkupBody
 import com.geno1024.ai.worm.core.responseProblem
 import com.geno1024.ai.worm.core.optArrayOf
 import org.json.JSONArray
@@ -47,6 +48,24 @@ data class QzonePage(
 )
 
 fun isAuthError(code: Int, subcode: Int): Boolean = code == -3000 || code == -4002 || subcode == -3000
+
+/**
+ * Qzone answers a risk-control request with an HTML page whose only job is to compute
+ * a token in JavaScript (`location.href` → `window.btoa(window.encodeURIComponent(...))`)
+ * and reload. Neither the JVM CLI nor `HttpURLConnection` runs scripts, so the crawler
+ * cannot pass it; the app opens the same URL in a WebView and retries with the cookies
+ * that page sets. Detecting it lets the report carry the URL instead of a vague
+ * "re-login" warning (the login is usually still fine).
+ */
+fun isQzoneBrowserCheck(body: String): Boolean {
+    // Only a page can be the challenge; a post that happens to quote this JavaScript
+    // inside JSONP must still reach the normal list parser.
+    if (!isMarkupBody(body)) return false
+    val text = body.trimStart().removePrefix("\uFEFF")
+    return text.contains("location.href") &&
+        text.contains("encodeURIComponent") &&
+        (text.contains("window.btoa") || text.contains("btoa("))
+}
 
 /** Pure parse: JSONP string in, typed page out. */
 fun parseMsgListResponse(body: String): QzonePage {

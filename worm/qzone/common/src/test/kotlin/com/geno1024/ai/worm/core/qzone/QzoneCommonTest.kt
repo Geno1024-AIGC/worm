@@ -23,6 +23,17 @@ class QzoneCommonTest {
     }
 
     @Test
+    fun `js risk page is recognised separately from a login failure`() {
+        val challenge = """<!DOCTYPE html><html><head><script>var i=location.href;""" +
+            """var v=window.btoa?window.btoa(window.encodeURIComponent(i)):'';""" +
+            """with(document)write('')</script></head><body></body></html>"""
+        assertTrue(isQzoneBrowserCheck(challenge))
+        assertFalse(isQzoneBrowserCheck("""_preloadCallback({"code":0,"msglist":[]});"""))
+        // An ordinary page that merely mentions location.href is not a token page.
+        assertFalse(isQzoneBrowserCheck("<html><script>window.location.href='/x'</script></html>"))
+    }
+
+    @Test
     fun `message list parses jsonp and auth errors`() {
         val body = """
             _preloadCallback({"code":0,"subcode":0,"message":"","total":42,"hasMore":true,

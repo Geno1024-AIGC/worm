@@ -11,6 +11,7 @@ import com.geno1024.ai.worm.core.CrawlSession
 import com.geno1024.ai.worm.core.HttpPortal
 import com.geno1024.ai.worm.core.HtmlMedia
 import com.geno1024.ai.worm.core.isBeforeWatermark
+import com.geno1024.ai.worm.core.isMarkupBody
 import com.geno1024.ai.worm.core.JdkHttpPortal
 import com.geno1024.ai.worm.core.MediaAsset
 import com.geno1024.ai.worm.core.MediaDownloader
@@ -23,6 +24,7 @@ import com.geno1024.ai.worm.core.reachedWatermark
 import com.geno1024.ai.worm.core.qzone.buildMsgListUrl
 import com.geno1024.ai.worm.core.qzone.extractMessageMedia
 import com.geno1024.ai.worm.core.qzone.isAuthError
+import com.geno1024.ai.worm.core.qzone.isQzoneBrowserCheck
 import com.geno1024.ai.worm.core.qzone.normalizeUin
 import com.geno1024.ai.worm.core.qzone.parseMsgListResponse
 import com.geno1024.ai.worm.core.qzone.requireQzoneAuth
@@ -61,12 +63,22 @@ class ShuoshuoCrawler(
         val seen = HashSet<String>()
         val since = request.since
         var newestAt = 0L
+        var browserCheckUrl: String? = null
         var pos = 0
         var page = 0
 
         // Phase 1: discover every accessible page, without touching the network for bytes.
         while (page < maxPages) {
-            val body = http.get(buildMsgListUrl(targetUin, auth.gtk, pos, PAGE_SIZE), auth.session, REFERER).body
+            val listUrl = buildMsgListUrl(targetUin, auth.gtk, pos, PAGE_SIZE)
+            val body = http.get(listUrl, auth.session, REFERER).body
+            if (isQzoneBrowserCheck(body)) {
+                // A JS challenge, not an auth failure: the token page can only run in a
+                // real browser, so hand the URL to the app (WebView) or the CLI user.
+                browserCheckUrl = listUrl
+                warnings += "说说接口返回了网页校验页（风控，需要浏览器执行 JS），已停止翻页；" +
+                    "先在网页里打开该地址完成校验后再重试：$listUrl"
+                break
+            }
             val parsed = parseMsgListResponse(body)
             val pages = pageCountOf(parsed.total, PAGE_SIZE)
             listener.onProgress(CrawlProgress(
@@ -78,6 +90,9 @@ class ShuoshuoCrawler(
                 break
             }
             if (parsed.code != 0) {
+                // Login redirects, captchas and JS checks all come back as pages. Hand
+                // the URL to the app so the WebView can log in / pass the check.
+                if (isMarkupBody(body)) browserCheckUrl = listUrl
                 warnings += "说说接口返回错误：code=${parsed.code}, message=${parsed.message}"
                 break
             }
@@ -157,6 +172,7 @@ class ShuoshuoCrawler(
         return CrawlReport(
             id, targetUin, items, saved, warnings,
             newestItemAt = newestAt.takeIf { it > 0 },
+            browserCheckUrl = browserCheckUrl,
         )
     }
 }

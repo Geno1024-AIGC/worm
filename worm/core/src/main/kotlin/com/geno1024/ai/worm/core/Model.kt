@@ -84,6 +84,12 @@ data class CrawlReport(
     val warnings: List<String> = emptyList(),
     /** Newest content timestamp seen, so the next run can show how fresh the target is. */
     val newestItemAt: Long? = null,
+    /**
+     * Set when the site answered with a page only a real browser can get past (JS
+     * challenge / captcha). The app can open this URL in a WebView, let the page run,
+     * and retry; a CLI run should print it for the user to open manually.
+     */
+    val browserCheckUrl: String? = null,
 )
 
 /**

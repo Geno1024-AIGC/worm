@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.geno1024.ai.worm.android.LoginActivity
+import com.geno1024.ai.worm.android.WebCheckActivity
 import com.geno1024.ai.worm.android.browser.BrowserScreen
 import com.geno1024.ai.worm.android.site.Source
 import com.geno1024.ai.worm.android.ui.settings.SettingsScreen
@@ -96,6 +97,11 @@ fun WormApp() {
         val storageLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.OpenDocumentTree(),
         ) { uri -> if (uri != null) viewModel.useStorage(context, uri) }
+        val webCheckLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.StartActivityForResult(),
+        ) { result ->
+            if (result.resultCode == Activity.RESULT_OK) viewModel.onBrowserCheckFinished()
+        }
 
         // System back follows the same chain as the top-bar arrow: the drawer closes
         // first, then settings/browser return to the main screen. Only back on the
@@ -302,6 +308,37 @@ fun WormApp() {
                     ui.resume?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     ui.result?.let { Text(it) }
                     ui.error?.let { Text("错误：$it", color = MaterialTheme.colorScheme.error) }
+                    ui.browserCheckUrl?.let { checkUrl ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("需要网页校验", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "接口返回了风控校验页（需要浏览器执行 JS 或完成验证码）。在应用内打开它，" +
+                                        "页面会自动校验并写入 Cookie，完成后回到这里重新抓取。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                SelectionContainer {
+                                    Text(checkUrl, style = MaterialTheme.typography.bodySmall)
+                                }
+                                Button(onClick = {
+                                    webCheckLauncher.launch(
+                                        Intent(context, WebCheckActivity::class.java).putExtra(
+                                            WebCheckActivity.EXTRA_URL,
+                                            checkUrl,
+                                        ),
+                                    )
+                                }) {
+                                    Text("打开校验页")
+                                }
+                                ui.browserCheckStatus?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
                     if (ui.warnings.isNotEmpty()) {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
                             as ClipboardManager

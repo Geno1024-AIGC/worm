@@ -11,6 +11,7 @@ import com.geno1024.ai.worm.core.CrawlSession
 import com.geno1024.ai.worm.core.HttpPortal
 import com.geno1024.ai.worm.core.JdkHttpPortal
 import com.geno1024.ai.worm.core.isBeforeWatermark
+import com.geno1024.ai.worm.core.isMarkupBody
 import com.geno1024.ai.worm.core.MediaDownloader
 import com.geno1024.ai.worm.core.MediaFiles
 import com.geno1024.ai.worm.core.MediaSink
@@ -24,6 +25,7 @@ import com.geno1024.ai.worm.core.qzone.buildPhotoListUrl
 import com.geno1024.ai.worm.core.qzone.extractAlbumPhotoMedia
 import com.geno1024.ai.worm.core.qzone.isAlbumPermissionError
 import com.geno1024.ai.worm.core.qzone.isAuthError
+import com.geno1024.ai.worm.core.qzone.isQzoneBrowserCheck
 import com.geno1024.ai.worm.core.qzone.normalizeUin
 import com.geno1024.ai.worm.core.qzone.parseAlbumListResponse
 import com.geno1024.ai.worm.core.qzone.parsePhotoListResponse
@@ -69,6 +71,7 @@ class AlbumCrawler(
         val seen = HashSet<String>()
         val since = request.since
         var newestAt = 0L
+        var browserCheckUrl: String? = null
 
         // Phase 1a: page through the album list. mode=3 is required to get every
         // album, not just the recent ones, and pageStart/pageNum control the window.
@@ -76,10 +79,15 @@ class AlbumCrawler(
         var albumStart = 0
         var albumPage = 0
         while (albumPage < maxAlbumListPages) {
-            val result = parseAlbumListResponse(http.get(
-                buildAlbumListUrl(targetUin, viewerUin, auth.gtk, albumStart, pageSize),
-                auth.session, REFERER, PHOTO_HEADERS,
-            ).body)
+            val listUrl = buildAlbumListUrl(targetUin, viewerUin, auth.gtk, albumStart, pageSize)
+            val listBody = http.get(listUrl, auth.session, REFERER, PHOTO_HEADERS).body
+            if (isQzoneBrowserCheck(listBody)) {
+                browserCheckUrl = listUrl
+                warnings += "相册接口返回了网页校验页（风控，需要浏览器执行 JS），已停止翻页；" +
+                    "先在网页里打开该地址完成校验后再重试：$listUrl"
+                break
+            }
+            val result = parseAlbumListResponse(listBody)
             val listPages = pageCountOf(result.albumsInUser, pageSize)
             listener.onProgress(CrawlProgress(
                 "相册列表", albumPage + 1, listPages,
@@ -94,6 +102,7 @@ class AlbumCrawler(
                 break
             }
             if (result.code != 0) {
+                if (isMarkupBody(listBody)) browserCheckUrl = listUrl
                 warnings += "相册列表返回错误：code=${result.code}, message=${result.message}"
                 break
             }
@@ -115,17 +124,24 @@ class AlbumCrawler(
             album.allowAccess && (albumFilter.isNullOrBlank() ||
                 album.name.contains(albumFilter, ignoreCase = true) || album.id == albumFilter)
         }
-        if (albums.isEmpty()) warnings += "没有可访问的相册"
+        if (albums.isEmpty() && browserCheckUrl == null) warnings += "没有可访问的相册"
 
         // Phase 1b: list every photo in each accessible album, collecting assets only.
-        for ((albumIndex, album) in albums.withIndex()) {
+        // A web check already stopped the album list; touching more endpoints would only
+        // add duplicate warnings to the same block.
+        if (browserCheckUrl == null) albumLoop@ for ((albumIndex, album) in albums.withIndex()) {
             var start = 0
             var page = 0
             while (page < maxPagesPerAlbum) {
-                val photoPage = parsePhotoListResponse(http.get(
-                    buildPhotoListUrl(targetUin, viewerUin, auth.gtk, album.id, start, pageSize),
-                    auth.session, REFERER, PHOTO_HEADERS,
-                ).body)
+                val photoUrl = buildPhotoListUrl(targetUin, viewerUin, auth.gtk, album.id, start, pageSize)
+                val photoBody = http.get(photoUrl, auth.session, REFERER, PHOTO_HEADERS).body
+                if (isQzoneBrowserCheck(photoBody)) {
+                    browserCheckUrl = photoUrl
+                    warnings += "${album.name}: 相册接口返回了网页校验页（风控，需要浏览器执行 JS），" +
+                        "已停止翻页；先在网页里打开该地址完成校验后再重试：$photoUrl"
+                    break@albumLoop
+                }
+                val photoPage = parsePhotoListResponse(photoBody)
                 val albumPages = pageCountOf(photoPage.totalInAlbum, pageSize)
                 listener.onProgress(CrawlProgress(
                     "相册", albumIndex + 1, albums.size,
@@ -141,6 +157,7 @@ class AlbumCrawler(
                     break
                 }
                 if (photoPage.code != 0) {
+                    if (isMarkupBody(photoBody)) browserCheckUrl = photoUrl
                     warnings += "${album.name}: 照片列表错误 code=${photoPage.code}, message=${photoPage.message}"
                     break
                 }
@@ -200,6 +217,7 @@ class AlbumCrawler(
         return CrawlReport(
             id, targetUin, items, saved, warnings,
             newestItemAt = newestAt.takeIf { it > 0 },
+            browserCheckUrl = browserCheckUrl,
         )
     }
 }
