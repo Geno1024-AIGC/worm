@@ -197,9 +197,11 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Rebuilds the "抓取历史" list from the journal; old crawler ids are folded in. */
+    /** Rebuilds the "抓取历史" list for the current source; old crawler ids are folded in. */
     private fun refreshHistory() {
+        val source = _state.value.source
         val entries = historyEntries(journal.all().values, ::sourceFor)
+            .filter { it.source == source }
         _state.update {
             val keys = entries.map { entry -> entry.key }.toSet()
             it.copy(
@@ -252,6 +254,7 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
             )
         }
         refreshLastRun()
+        refreshHistory()
     }
 
     fun setForceAll(value: Boolean) = _state.update { it.copy(forceAll = value) }
@@ -349,7 +352,7 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
             var failed = 0
             selected.forEachIndexed { index, entry ->
                 _state.update {
-                    it.copy(historyStatus = "更新历史 ${index + 1}/${selected.size}：${entry.source.label} · ${entry.subject}")
+                    it.copy(historyStatus = "更新历史 ${index + 1}/${selected.size}：${entry.subject}")
                 }
                 try {
                     val outcome = performCrawl(
@@ -363,7 +366,7 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
                     warnings += outcome.warnings
                 } catch (e: Exception) {
                     failed++
-                    warnings += "${entry.source.label} · ${entry.subject} 更新失败：" +
+                    warnings += "${entry.subject} 更新失败：" +
                         (e.message?.takeIf { text -> text.isNotBlank() } ?: e.javaClass.simpleName)
                 }
             }

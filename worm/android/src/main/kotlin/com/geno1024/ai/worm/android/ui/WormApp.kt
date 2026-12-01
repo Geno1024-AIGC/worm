@@ -343,7 +343,7 @@ fun WormApp() {
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("抓取历史", style = MaterialTheme.typography.titleSmall)
+                                Text("抓取历史 · ${ui.source.label}", style = MaterialTheme.typography.titleSmall)
                                 if (ui.history.isNotEmpty()) {
                                     TextButton(onClick = viewModel::toggleAllHistory, enabled = !ui.running) {
                                         val allSelected = ui.history.all { it.key in ui.historySelection }
@@ -353,7 +353,7 @@ fun WormApp() {
                             }
                             if (ui.history.isEmpty()) {
                                 Text(
-                                    "还没有抓取记录；完成一次抓取后会出现在这里。",
+                                    "当前抓取源还没有抓取记录；完成一次抓取后会出现在这里。",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             } else {
@@ -365,7 +365,7 @@ fun WormApp() {
                                             enabled = !ui.running,
                                         )
                                         Column(Modifier.weight(1f)) {
-                                            Text("${entry.source.label} · ${entry.subject}")
+                                            Text(entry.subject)
                                             Text(entry.lastSuccessLabel, style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
