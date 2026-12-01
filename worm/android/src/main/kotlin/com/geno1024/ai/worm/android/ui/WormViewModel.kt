@@ -50,10 +50,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
-import java.time.Instant
-import java.time.LocalDateTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Collections
 
 data class UiState(
@@ -75,6 +71,9 @@ data class UiState(
     val lastRun: String? = null,
     val forceAll: Boolean = false,
     val upgradeZhihuImages: Boolean = false,
+    val history: List<HistoryEntry> = emptyList(),
+    val historySelection: Set<String> = emptySet(),
+    val historyStatus: String? = null,
 ) {
     val cookies: Map<String, String>
         get() = when (source.site) {
@@ -100,6 +99,7 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
     init {
         refreshCookies()
         refreshLastRun()
+        refreshHistory()
         resumePending()
     }
 
@@ -193,8 +193,35 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
             journalSubject(current.source, current.subject),
         )
         _state.update {
-            it.copy(lastRun = stamp?.let { s -> "上次成功抓取：${formatTime(s.lastSuccessAt)}" })
+            it.copy(lastRun = stamp?.let { s -> "上次成功抓取：${formatMinuteTime(s.lastSuccessAt)}" })
         }
+    }
+
+    /** Rebuilds the "抓取历史" list from the journal; old crawler ids are folded in. */
+    private fun refreshHistory() {
+        val entries = historyEntries(journal.all().values, ::sourceFor)
+        _state.update {
+            val keys = entries.map { entry -> entry.key }.toSet()
+            it.copy(
+                history = entries,
+                historySelection = it.historySelection.filter { key -> key in keys }.toSet(),
+            )
+        }
+    }
+
+    fun toggleHistory(key: String) = _state.update {
+        it.copy(
+            historySelection = if (key in it.historySelection) {
+                it.historySelection - key
+            } else {
+                it.historySelection + key
+            },
+        )
+    }
+
+    fun toggleAllHistory() = _state.update {
+        val all = it.history.map { entry -> entry.key }.toSet()
+        it.copy(historySelection = if (it.historySelection.containsAll(all)) emptySet() else all)
     }
 
     private fun crawlerIdFor(source: Source): String = when (source) {
@@ -204,10 +231,6 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
         Source.WEIBO -> "weibo.user"
         Source.FACEBOOK -> "facebook.user"
     }
-
-    private fun formatTime(epochSeconds: Long): String =
-        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-            .format(LocalDateTime.ofInstant(Instant.ofEpochSecond(epochSeconds), ZoneId.systemDefault()))
 
     /** Switching source is a fresh page: no stale target, filter, result or progress. */
     fun selectSource(source: Source) {
@@ -273,53 +296,137 @@ class WormViewModel(private val app: Application) : AndroidViewModel(app) {
         if (_state.value.running) return
         viewModelScope.launch(Dispatchers.IO) {
             _state.update {
-                it.copy(running = true, progress = null, warnings = emptyList(), result = null, resume = null, error = null)
+                it.copy(
+                    running = true, progress = null, warnings = emptyList(), result = null,
+                    resume = null, error = null, historyStatus = null,
+                )
             }
             try {
                 val current = _state.value
-                val session = sessionFor(current)
-                val http = httpPortal()
-                val crawler = crawlerFor(current, http, File(app.cacheDir, "downloads"))
-                val displayName = crawler.displayName
-                val subject = current.subject.trim()
-                val keySubject = journalSubject(current.source, subject)
-                val stamp = if (current.forceAll) null else journal.lastSuccess(crawler.id, keySubject)
-                val since = sinceOf(stamp)
-                val seenIds = if (current.forceAll) emptySet() else stamp?.seenIds?.toSet().orEmpty()
-                val liveWarnings = Collections.synchronizedList(mutableListOf<String>())
-                val listener = appListener(crawler.id, subject, liveWarnings)
-                queue.clear()
-                val report = crawler.collect(
-                    CrawlRequest(subject, since = since, seenIds = seenIds),
-                    session,
-                    sink,
-                    listener,
-                )
-                val seen = (stamp?.seenIds.orEmpty() + report.items.map { it.identity() })
-                    .distinct().takeLast(SEEN_ID_LIMIT)
-                journal.record(
-                    CrawlStamp(crawler.id, keySubject, System.currentTimeMillis() / 1000, report.newestItemAt, seen),
+                val outcome = performCrawl(
+                    source = current.source,
+                    subject = current.subject,
+                    albumFilter = current.albumFilter,
+                    upgradeZhihuImages = current.upgradeZhihuImages,
+                    forceAll = current.forceAll,
                 )
                 refreshLastRun()
-                queue.clear()
-                val fresh = report.saved.count { !it.existed }
-                val existing = report.saved.count { it.existed }
-                val warnings = (liveWarnings + report.warnings).distinct()
+                refreshHistory()
+                _state.update { it.copy(running = false, result = outcome.text, warnings = outcome.warnings) }
+            } catch (e: Exception) {
                 _state.update {
                     it.copy(
                         running = false,
-                        result = "${if (since == null) "全量" else "增量"}抓取 $displayName：发现 ${report.items.size} 项，" +
-                            "新下载 $fresh 项，已存在 $existing 项，跳过 ${report.items.size - report.saved.size} 项",
-                        warnings = warnings,
+                        error = e.message?.takeIf { text -> text.isNotBlank() }
+                            ?: "抓取失败：${e.javaClass.simpleName}",
                     )
-                }
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(running = false, error = e.message?.takeIf { text -> text.isNotBlank() }
-                        ?: "抓取失败：${e.javaClass.simpleName}")
                 }
             }
         }
+    }
+
+    /**
+     * Re-crawls each selected history target with the full history, so pages a
+     * previous run missed come back. The sink skips existing files, so this mostly
+     * downloads the gap.
+     */
+    fun updateHistory() {
+        if (_state.value.running) return
+        val selected = _state.value.history.filter { it.key in _state.value.historySelection }
+        if (selected.isEmpty()) {
+            _state.update { it.copy(error = "请先选择要更新的历史目标") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _state.update {
+                it.copy(
+                    running = true, progress = null, warnings = emptyList(), result = null,
+                    resume = null, error = null, historyStatus = null,
+                )
+            }
+            val lines = mutableListOf<String>()
+            val warnings = mutableListOf<String>()
+            var failed = 0
+            selected.forEachIndexed { index, entry ->
+                _state.update {
+                    it.copy(historyStatus = "更新历史 ${index + 1}/${selected.size}：${entry.source.label} · ${entry.subject}")
+                }
+                try {
+                    val outcome = performCrawl(
+                        source = entry.source,
+                        subject = entry.subject,
+                        albumFilter = "",
+                        upgradeZhihuImages = _state.value.upgradeZhihuImages,
+                        forceAll = true,
+                    )
+                    lines += outcome.text
+                    warnings += outcome.warnings
+                } catch (e: Exception) {
+                    failed++
+                    warnings += "${entry.source.label} · ${entry.subject} 更新失败：" +
+                        (e.message?.takeIf { text -> text.isNotBlank() } ?: e.javaClass.simpleName)
+                }
+            }
+            refreshLastRun()
+            refreshHistory()
+            _state.update {
+                it.copy(
+                    running = false,
+                    progress = null,
+                    historyStatus = null,
+                    result = "更新历史：成功 ${selected.size - failed} 个，失败 $failed 个" +
+                        if (lines.isEmpty()) "" else "\n" + lines.joinToString("\n"),
+                    warnings = warnings.distinct(),
+                )
+            }
+        }
+    }
+
+    private data class CrawlOutcome(val text: String, val warnings: List<String>)
+
+    /** One crawl run shared by the main button and the history updater. */
+    private suspend fun performCrawl(
+        source: Source,
+        subject: String,
+        albumFilter: String,
+        upgradeZhihuImages: Boolean,
+        forceAll: Boolean,
+    ): CrawlOutcome {
+        val state = _state.value.copy(
+            source = source,
+            subject = subject,
+            albumFilter = albumFilter,
+            upgradeZhihuImages = upgradeZhihuImages,
+        )
+        val session = sessionFor(state)
+        val http = httpPortal()
+        val crawler = crawlerFor(state, http, File(app.cacheDir, "downloads"))
+        val displayName = crawler.displayName
+        val trimmed = subject.trim()
+        val keySubject = journalSubject(source, trimmed)
+        val stamp = if (forceAll) null else journal.lastSuccess(crawler.id, keySubject)
+        val since = sinceOf(stamp)
+        val seenIds = if (forceAll) emptySet() else stamp?.seenIds?.toSet().orEmpty()
+        val liveWarnings = Collections.synchronizedList(mutableListOf<String>())
+        val listener = appListener(crawler.id, trimmed, liveWarnings)
+        queue.clear()
+        val report = crawler.collect(
+            CrawlRequest(trimmed, since = since, seenIds = seenIds),
+            session,
+            sink,
+            listener,
+        )
+        val seen = (stamp?.seenIds.orEmpty() + report.items.map { it.identity() })
+            .distinct().takeLast(SEEN_ID_LIMIT)
+        journal.record(
+            CrawlStamp(crawler.id, keySubject, System.currentTimeMillis() / 1000, report.newestItemAt, seen),
+        )
+        queue.clear()
+        val fresh = report.saved.count { !it.existed }
+        val existing = report.saved.count { it.existed }
+        val text = "${if (since == null) "全量" else "增量"}抓取 $displayName：发现 ${report.items.size} 项，" +
+            "新下载 $fresh 项，已存在 $existing 项，跳过 ${report.items.size - report.saved.size} 项"
+        return CrawlOutcome(text, (liveWarnings + report.warnings).distinct())
     }
 
     /** Checkpoints the discovered batch and drops each settled asset from the queue. */

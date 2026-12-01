@@ -286,6 +286,7 @@ fun WormApp() {
                         Text(if (ui.running) "抓取中…" else "开始抓取")
                     }
 
+                    ui.historyStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     ui.progress?.let { progress ->
                         val total = progress.total?.takeIf { it > 0 }
                         Text("${progress.stage} ${progress.current}${total?.let { "/$it" } ?: ""} ${progress.detail}")
@@ -330,6 +331,55 @@ fun WormApp() {
                                 // multi-line copies consistent with the button above.
                                 SelectionContainer {
                                     Text(warningText, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("抓取历史", style = MaterialTheme.typography.titleSmall)
+                                if (ui.history.isNotEmpty()) {
+                                    TextButton(onClick = viewModel::toggleAllHistory, enabled = !ui.running) {
+                                        val allSelected = ui.history.all { it.key in ui.historySelection }
+                                        Text(if (allSelected) "取消全选" else "全选")
+                                    }
+                                }
+                            }
+                            if (ui.history.isEmpty()) {
+                                Text(
+                                    "还没有抓取记录；完成一次抓取后会出现在这里。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            } else {
+                                ui.history.forEach { entry ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(
+                                            checked = entry.key in ui.historySelection,
+                                            onCheckedChange = { viewModel.toggleHistory(entry.key) },
+                                            enabled = !ui.running,
+                                        )
+                                        Column(Modifier.weight(1f)) {
+                                            Text("${entry.source.label} · ${entry.subject}")
+                                            Text(entry.lastSuccessLabel, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                                Text(
+                                    "更新会对所选目标做一次全量重爬，补上之前漏掉的页；已存在的文件跳过。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                Button(
+                                    onClick = viewModel::updateHistory,
+                                    enabled = !ui.running && ui.historySelection.isNotEmpty(),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("更新所选（${ui.historySelection.size}）")
                                 }
                             }
                         }
