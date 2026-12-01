@@ -41,12 +41,13 @@ class ShuoshuoCrawlerTest {
         }
     }
 
-    private class PagedHttp(private val first: String, private val second: String) : HttpPortal {
+    private class PagedHttp(private vararg val pages: String) : HttpPortal {
         var calls = 0
 
         override fun get(url: String, session: CrawlSession, referer: String?, extraHeaders: Map<String, String>): HttpResponse {
+            val body = pages[minOf(calls, pages.lastIndex)]
             calls++
-            return HttpResponse(200, if (calls == 1) first else second, url)
+            return HttpResponse(200, body, url)
         }
 
         override fun download(
@@ -135,6 +136,22 @@ class ShuoshuoCrawlerTest {
         assertEquals(21, found.size)
         assertEquals(21, done.size)
         assertTrue(discovered.all { it.relativeDir == "qzone/12345" })
+    }
+
+    @Test
+    fun `short middle pages keep paginating while total says there is more`(@TempDir temp: File) = runBlocking {
+        fun page(first: Int, count: Int, hasMore: Boolean) = (first until first + count)
+            .joinToString(",") { i -> """{"tid":"t$i","created_time":$i,"pic":[{"url":"https://p.qzone.com/$i.jpg"}]}""" }
+            .let { """_preloadCallback({"code":0,"subcode":0,"total":45,"hasMore":$hasMore,"msglist":[$it]});""" }
+
+        // Middle page has only 15 of 20 items but still says hasMore=true. The old
+        // "short page means end" rule stopped here and left 10 posts uncrawled.
+        val http = PagedHttp(page(1, 20, true), page(21, 15, true), page(36, 10, false))
+        val crawler = ShuoshuoCrawler(http, File(temp, "cache"), downloadDelayMs = 0)
+        val report = crawler.collect(CrawlRequest("12345"), session, DirectoryMediaSink(File(temp, "media")))
+
+        assertEquals(3, http.calls)
+        assertEquals(45, report.items.size)
     }
 
     @Test

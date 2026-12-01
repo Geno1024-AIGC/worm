@@ -125,6 +125,33 @@ class AlbumCrawlerTest {
     }
 
     @Test
+    fun `short photo page keeps going while album total says more remain`(@TempDir temp: File) = runBlocking {
+        val photo = { id: String -> """{"lloc":"$id","raw":"https://p.qzone.com/$id.jpg"}""" }
+        val http = FakeHttp { url ->
+            when {
+                "fcg_list_album_v3" in url -> """
+                    {"code":0,"data":{"albumsInUser":1,"totalInPage":1,"nextPageStart":9,
+                      "albumListModeSort":[{"id":"A","name":"A"}]}};
+                """.trimIndent()
+                param(url, "pageStart") == "0" -> """
+                    {"code":0,"data":{"totalInAlbum":3,"totalInPage":2,"nextPageStart":1,
+                      "photoList":[${photo("a1")}]}};
+                """.trimIndent()
+                else -> """
+                    {"code":0,"data":{"totalInAlbum":3,"totalInPage":2,"nextPageStart":3,
+                      "photoList":[${photo("a2")},${photo("a3")}]}};
+                """.trimIndent()
+            }
+        }
+        val crawler = AlbumCrawler(http, File(temp, "cache"), pageSize = 2, downloadDelayMs = 0)
+        val report = crawler.collect(CrawlRequest("12345"), session, DirectoryMediaSink(File(temp, "media")))
+
+        // The first page has only 1 of 2 requested photos but the album has 3.
+        assertEquals(3, report.items.size)
+        assertEquals(2, http.urls.count { "cgi_list_photo" in it })
+    }
+
+    @Test
     fun `permission errors are warnings and missing viewer fails clearly`(@TempDir temp: File) = runBlocking {
         val denied = FakeHttp { """{"code":-4009,"message":"no access"}""" }
         val crawler = AlbumCrawler(denied, File(temp, "cache"), downloadDelayMs = 0)

@@ -102,9 +102,12 @@ class AlbumCrawler(
             val next = result.nextPageStart ?: (albumStart + result.totalInPage)
             if (next <= albumStart) break
             albumStart = next
+            // A short page is not the end when a `total` is available: Qzone may filter
+            // albums. Without a total, fall back to the page-length hint.
             val total = result.albumsInUser
             if (total != null && albumStart >= total) break
-            if (!result.hasMore || result.albums.size < pageSize) break
+            if (!result.hasMore) break
+            if (total == null && result.albums.size < pageSize) break
             albumPage++
         }
 
@@ -175,7 +178,8 @@ class AlbumCrawler(
                 start = next
                 val total = photoPage.totalInAlbum
                 if (total != null && start >= total) break
-                if (!photoPage.hasMore || photos.size < pageSize) break
+                if (!photoPage.hasMore) break
+                if (total == null && photos.size < pageSize) break
                 page++
             }
         }

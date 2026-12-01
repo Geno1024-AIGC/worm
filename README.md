@@ -130,8 +130,10 @@ Compose Material 3 单 Activity 应用，爬虫通过 `Crawler` 接口直接复�
    返回「没有更多」（内部防跑飞上限 1000 页）；只有存在该目标的上次成功记录时才会按时间戳提前停。
    相册源另有「相册名过滤」，留空抓所有可访问相册。Qzone 接口会返回
    `total` / `albumsInUser` / `totalInAlbum`，列表阶段据此显示总页数；知乎只给 `next`，没有总数。
-   服务端不支持按时间过滤：说说用 `pos`/`num`、相册用 `pageStart`/`pageNum` 翻页，停止条件由
-   「没有更多」或增量水位线决定。JVM CLI 仍保留 `--pages` 参数供调试截断。
+   服务端不支持按时间过滤：说说用 `pos`/`num`、相册用 `pageStart`/`pageNum` 翻页。Qzone 列表有
+   `total` 时按总数翻到头，没有 `total` 时才信 `hasMore`；中间页因内容被过滤而少于请求条数不会
+   被当成结束（否则几十页会在第二页就无声停住）。增量模式仍可由水位线提前停。JVM CLI 仍保留
+   `--pages` 参数供调试截断。
 3. 可选「选择保存目录」用 SAF 授权一个目录；未选择时写到应用私有目录 `filesDir/worm-media`。
    SAF 目录授权会被持久化，爬虫按上面的 `qzone/<QQ号>/…`、`zhihu/<token>/…`、
    `weibo/<uid>/…`、`facebook/<id>/…` 结构写入。

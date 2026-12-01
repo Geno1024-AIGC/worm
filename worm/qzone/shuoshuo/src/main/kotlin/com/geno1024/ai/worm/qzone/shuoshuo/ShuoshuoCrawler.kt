@@ -129,10 +129,14 @@ class ShuoshuoCrawler(
                 warnings += "增量抓取在第 ${page + 1} 页$detail"
                 break
             }
-            if (!parsed.hasMore) break
-            if (messages.size < PAGE_SIZE) break
+            // Qzone filters invisible/deleted posts, so a middle page can legitimately
+            // return fewer than PAGE_SIZE items while more pages remain. With a `total`
+            // to count against, keep going; only use a short page as a last-resort hint
+            // when the API gave no total at all.
             val total = parsed.total
             if (total != null && pos + messages.size >= total) break
+            if (!parsed.hasMore) break
+            if (total == null && messages.size < PAGE_SIZE) break
             pos += messages.size
             page++
         }
