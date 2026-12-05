@@ -2,12 +2,21 @@ package com.geno1024.ai.worm.android
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.Dialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.WindowManager
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
@@ -17,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
@@ -28,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +46,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.geno1024.ai.worm.android.site.Site
 import com.geno1024.ai.worm.android.site.SiteCookies
@@ -136,6 +149,8 @@ class LoginActivity : ComponentActivity() {
     }
 }
 
+private const val LOG_LIMIT = 40
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 @SuppressLint("SetJavaScriptEnabled")
@@ -150,12 +165,23 @@ private fun LoginScreen(
     var status by remember { mutableStateOf("正在加载登录页，完成后会自动返回…") }
     var showCookie by remember { mutableStateOf(false) }
     var cookieText by remember { mutableStateOf("") }
+    var showDiagnostics by remember { mutableStateOf(false) }
+    var events by remember { mutableStateOf(emptyList<String>()) }
     val seen = remember { mutableStateOf(false) }
+    val context = LocalContext.current
     // Facebook's Graph token is the reliable path; the web session is only a fallback.
     val manualHint = if (site == Site.FACEBOOK) {
         "推荐粘贴 access_token=<token>（Graph API 更稳定）；也可粘贴浏览器里的完整 Cookie 请求头。"
     } else {
         "在浏览器里登录 ${site.label}，复制完整的 Cookie 请求头后粘贴到这里。"
+    }
+
+    fun copyDiagnostics() {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(
+            ClipData.newPlainText("Worm 登录诊断", events.joinToString("\n")),
+        )
+        status = "诊断已复制，可粘贴到反馈里"
     }
 
     Scaffold(
@@ -168,6 +194,9 @@ private fun LoginScreen(
                     }
                 },
                 actions = {
+                    TextButton(onClick = { showDiagnostics = !showDiagnostics }) {
+                        Text(if (showDiagnostics) "收起" else "诊断")
+                    }
                     TextButton(onClick = { showCookie = true }) { Text("手动输入") }
                 },
             )
@@ -179,6 +208,7 @@ private fun LoginScreen(
                 onProgress = { progress = it },
                 onCheck = onCheck,
                 onCaptured = { if (!seen.value) { seen.value = true; status = it } },
+                onEvent = { line -> events = (events + line).takeLast(LOG_LIMIT) },
                 onReady = onWebView,
             )
             if (progress in 1..99) {
@@ -195,6 +225,23 @@ private fun LoginScreen(
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(horizontal = 8.dp),
                     )
+                    if (showDiagnostics) {
+                        Text(
+                            "诊断（最近 ${events.size} 条）",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                        SelectionContainer {
+                            Text(
+                                if (events.isEmpty()) "暂无事件" else events.joinToString("\n"),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 10,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                            )
+                        }
+                        TextButton(onClick = ::copyDiagnostics) { Text("复制全部诊断") }
+                    }
                 }
             }
         }
@@ -236,14 +283,25 @@ private fun AndroidWebView(
     onProgress: (Int) -> Unit,
     onCheck: () -> Boolean,
     onCaptured: (String) -> Unit,
+    onEvent: (String) -> Unit,
     onReady: (WebView) -> Unit,
 ) {
+    val popupDialog = remember { mutableStateOf<Dialog?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            popupDialog.value?.dismiss()
+            popupDialog.value = null
+        }
+    }
     androidx.compose.ui.viewinterop.AndroidView(
         factory = { context ->
             WebView(context).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.javaScriptCanOpenWindowsAutomatically = true
+                // QQ's login page is an HTTP top-level page with an HTTPS login iframe;
+                // allow the mixed/insecure pieces so the iframe's scripts can finish.
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 // QQ/Zhihu/Facebook all behave better without the WebView markers: QQ's
                 // login captcha can stall in a marked WebView, and others swap/blank the
                 // form. Keep the real device and Chrome version, drop only the markers so
@@ -254,24 +312,91 @@ private fun AndroidWebView(
                 CookieManager.getInstance().setAcceptCookie(true)
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                 settings.setSupportMultipleWindows(true)
+                onEvent("UA: ${settings.userAgentString}")
 
                 webChromeClient = object : WebChromeClient() {
                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                         onProgress(newProgress)
                     }
 
-                    // QQ's SMS/new-device step may open a new window; reuse this WebView so
-                    // the flow stays in-app instead of silently vanishing.
+                    override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                        val level = consoleMessage?.messageLevel()?.name ?: "LOG"
+                        onEvent("控制台 $level: ${consoleMessage?.message()?.take(300)}")
+                        return true
+                    }
+
+                    // QQ's SMS/new-device step may open a new window. A new WebView in a
+                    // Dialog keeps `window.opener` alive; reusing this WebView would replace
+                    // the login page and the popup's callback would have nobody to talk to.
                     override fun onCreateWindow(
                         view: WebView?,
                         isDialog: Boolean,
                         isUserGesture: Boolean,
                         resultMsg: android.os.Message?,
                     ): Boolean {
+                        onEvent("新窗口请求 (dialog=$isDialog, gesture=$isUserGesture)")
                         val target = view ?: return false
                         val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                        transport.webView = target
+                        popupDialog.value?.dismiss()
+                        val popup = WebView(target.context).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.javaScriptCanOpenWindowsAutomatically = true
+                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            settings.userAgentString = target.settings.userAgentString
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            webViewClient = object : WebViewClient() {
+                                override fun onPageStarted(
+                                    view: WebView?,
+                                    url: String?,
+                                    favicon: android.graphics.Bitmap?,
+                                ) {
+                                    onEvent("弹窗开始: ${url.orEmpty().take(300)}")
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    onEvent("弹窗完成: ${url.orEmpty().take(300)}")
+                                    if (onCheck()) {
+                                        onCaptured("已获取登录态，正在返回…")
+                                        popupDialog.value?.dismiss()
+                                    }
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?,
+                                ) {
+                                    if (request?.isForMainFrame == true) {
+                                        onEvent(
+                                            "弹窗错误 ${error?.errorCode}: ${error?.description} @ " +
+                                                request.url.toString().take(300),
+                                        )
+                                    }
+                                }
+                            }
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onCloseWindow(window: WebView?) {
+                                    popupDialog.value?.dismiss()
+                                }
+                            }
+                        }
+                        val dialog = Dialog(target.context).apply {
+                            setContentView(popup)
+                            setOnDismissListener {
+                                popup.destroy()
+                                popupDialog.value = null
+                            }
+                        }
+                        popupDialog.value = dialog
+                        transport.webView = popup
                         resultMsg.sendToTarget()
+                        dialog.show()
+                        dialog.window?.setLayout(
+                            WindowManager.LayoutParams.MATCH_PARENT,
+                            WindowManager.LayoutParams.MATCH_PARENT,
+                        )
                         return true
                     }
                 }
@@ -284,12 +409,49 @@ private fun AndroidWebView(
                         request: WebResourceRequest?,
                     ): Boolean = request?.url?.scheme?.lowercase()?.startsWith("zhihu") == true
 
-                    override fun onPageFinished(view: WebView?, url: String?) = check()
+                    override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                        onEvent("页面开始: ${url.orEmpty().take(300)}")
+                    }
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        onEvent("页面完成: ${url.orEmpty().take(300)}")
+                        check()
+                    }
+
                     override fun doUpdateVisitedHistory(
                         view: WebView?,
                         url: String?,
                         isReload: Boolean,
-                    ) = check()
+                    ) {
+                        onEvent("地址变化: ${url.orEmpty().take(300)}")
+                        check()
+                    }
+
+                    override fun onReceivedError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        error: WebResourceError?,
+                    ) {
+                        if (request?.isForMainFrame == true) {
+                            onEvent(
+                                "加载错误 ${error?.errorCode}: ${error?.description} @ " +
+                                    request.url.toString().take(300),
+                            )
+                        }
+                    }
+
+                    override fun onReceivedHttpError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        errorResponse: WebResourceResponse?,
+                    ) {
+                        if (request?.isForMainFrame == true) {
+                            onEvent(
+                                "HTTP ${errorResponse?.statusCode} @ " +
+                                    request.url.toString().take(300),
+                            )
+                        }
+                    }
 
                     private fun check() {
                         if (onCheck()) onCaptured("已获取登录态，正在返回…")
@@ -297,7 +459,10 @@ private fun AndroidWebView(
                 }
                 loadUrl(
                     when (site) {
-                        Site.QQ -> "https://user.qzone.qq.com/"
+                        // user.qzone.qq.com 302s to http://i.qq.com. Start on the HTTPS
+                        // login page directly so the captcha iframe is not embedded in an
+                        // insecure top-level document.
+                        Site.QQ -> "https://i.qq.com/"
                         Site.ZHIHU -> "https://www.zhihu.com/signin?next=%2F"
                         Site.WEIBO -> "https://passport.weibo.cn/signin/login?entry=mweibo"
                         Site.FACEBOOK -> "https://www.facebook.com/login.php"

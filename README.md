@@ -128,6 +128,9 @@ Compose Material 3 单 Activity 应用，爬虫通过 `Crawler` 接口直接复�
    只去掉 `; wv` 与 `Version/4.0` 这两个 WebView 标记——知乎靠它们识别内嵌浏览器，命中后会把登录表单
    换成「打开 App」页；伪装成普通手机 Chrome 才能拿到真正的登录页。桌面 UA 在这个 WebView 里会渲染成
    空白页，所以不用。WebView 内只拦 `zhihu://` 深链，其余 scheme 放行以免影响页面脚本。
+   QQ 登录直接打开 HTTPS 的 `https://i.qq.com/`：`user.qzone.qq.com` 会 302 到 `http://i.qq.com`，
+   登录 iframe 和图形验证码在非安全顶层页里容易卡在验证码循环。登录页右上角「诊断」会显示
+   页面导航、控制台消息、主文档错误和新窗口事件，「复制全部诊断」可一次复制。
    若仍登录不了，登录页右上角有「手动输入」兜底：从任意已登录的浏览器复制完整 Cookie 请求头粘贴进来
    （按 `Domain=.zhihu.com` / `.qq.com` / `.weibo.cn` / `.facebook.com` 写回 `CookieManager`），
    保存后立即识别登录态并返回。Facebook 推荐在这里填 `access_token=<token>` 走 Graph API；
