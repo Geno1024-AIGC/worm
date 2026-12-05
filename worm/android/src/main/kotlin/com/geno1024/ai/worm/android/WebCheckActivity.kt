@@ -148,6 +148,7 @@ private fun WebCheckScreen(url: String, onDone: () -> Unit) {
                     WebView(context).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.javaScriptCanOpenWindowsAutomatically = true
                         // The login WebView already hides the "; wv" markers; Qzone treats
                         // a marked WebView as an app shell and may not serve the challenge.
                         settings.userAgentString = settings.userAgentString
@@ -155,9 +156,24 @@ private fun WebCheckScreen(url: String, onDone: () -> Unit) {
                             .replace("Version/4.0 ", "")
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        settings.setSupportMultipleWindows(true)
                         webChromeClient = object : WebChromeClient() {
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                 progress = newProgress
+                            }
+
+                            // Keep popup/new-window flows inside this WebView.
+                            override fun onCreateWindow(
+                                view: WebView?,
+                                isDialog: Boolean,
+                                isUserGesture: Boolean,
+                                resultMsg: android.os.Message?,
+                            ): Boolean {
+                                val target = view ?: return false
+                                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                transport.webView = target
+                                resultMsg.sendToTarget()
+                                return true
                             }
                         }
                         webViewClient = object : WebViewClient() {

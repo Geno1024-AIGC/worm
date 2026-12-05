@@ -243,22 +243,36 @@ private fun AndroidWebView(
             WebView(context).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
-                if (site == Site.ZHIHU || site == Site.FACEBOOK) {
-                    // Zhihu sees the "; wv" / "Version/4.0" markers in the default
-                    // WebView UA and swaps the login form for an "open in app" page;
-                    // Facebook can also render a blank page for WebView-marked UAs.
-                    // Keep the device's real model and Chrome version, drop only the
-                    // WebView markers so this looks like an ordinary mobile Chrome.
-                    settings.userAgentString = settings.userAgentString
-                        .replace("; wv", "")
-                        .replace("Version/4.0 ", "")
-                }
+                settings.javaScriptCanOpenWindowsAutomatically = true
+                // QQ/Zhihu/Facebook all behave better without the WebView markers: QQ's
+                // login captcha can stall in a marked WebView, and others swap/blank the
+                // form. Keep the real device and Chrome version, drop only the markers so
+                // this looks like an ordinary mobile browser.
+                settings.userAgentString = settings.userAgentString
+                    .replace("; wv", "")
+                    .replace("Version/4.0 ", "")
                 CookieManager.getInstance().setAcceptCookie(true)
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                settings.setSupportMultipleWindows(true)
 
                 webChromeClient = object : WebChromeClient() {
                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                         onProgress(newProgress)
+                    }
+
+                    // QQ's SMS/new-device step may open a new window; reuse this WebView so
+                    // the flow stays in-app instead of silently vanishing.
+                    override fun onCreateWindow(
+                        view: WebView?,
+                        isDialog: Boolean,
+                        isUserGesture: Boolean,
+                        resultMsg: android.os.Message?,
+                    ): Boolean {
+                        val target = view ?: return false
+                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                        transport.webView = target
+                        resultMsg.sendToTarget()
+                        return true
                     }
                 }
                 webViewClient = object : WebViewClient() {
