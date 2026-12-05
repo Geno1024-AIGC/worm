@@ -168,6 +168,7 @@ private fun LoginScreen(
     var showDiagnostics by remember { mutableStateOf(false) }
     var events by remember { mutableStateOf(emptyList<String>()) }
     val seen = remember { mutableStateOf(false) }
+    val webView = remember { mutableStateOf<WebView?>(null) }
     val context = LocalContext.current
     // Facebook's Graph token is the reliable path; the web session is only a fallback.
     val manualHint = if (site == Site.FACEBOOK) {
@@ -182,6 +183,51 @@ private fun LoginScreen(
             ClipData.newPlainText("Worm 登录诊断", events.joinToString("\n")),
         )
         status = "诊断已复制，可粘贴到反馈里"
+    }
+
+    fun snapshotPage() {
+        val view = webView.value
+        if (view == null) {
+            status = "页面还没准备好"
+            return
+        }
+        val js = """
+            (function() {
+              function rect(el) {
+                try {
+                  var r = el.getBoundingClientRect();
+                  return Math.round(r.x)+','+Math.round(r.y)+' '+Math.round(r.width)+'x'+Math.round(r.height);
+                } catch(e) { return 'no-rect'; }
+              }
+              function vis(el) {
+                try {
+                  var s = window.getComputedStyle(el);
+                  return s.display+ '/' + s.visibility + '/opacity=' + s.opacity + '/z=' + s.zIndex;
+                } catch(e) { return 'no-style'; }
+              }
+              var iframes = Array.prototype.slice.call(document.querySelectorAll('iframe')).map(function(f,i){
+                return 'iframe#'+i+' src='+(f.getAttribute('src')||'').slice(0,180)+' rect='+rect(f)+' '+vis(f);
+              });
+              var dialogs = Array.prototype.slice.call(document.querySelectorAll('[role=dialog],.tcaptcha-transform,.verify-wrap,.new-device,.acc-verify')).map(function(d,i){
+                return 'dialog#'+i+' class='+(d.className||'')+' rect='+rect(d)+' '+vis(d);
+              });
+              return JSON.stringify({
+                href: location.href,
+                ready: document.readyState,
+                title: document.title,
+                body: rect(document.body),
+                iframes: iframes,
+                dialogs: dialogs,
+                text: (document.body && document.body.innerText || '').replace(/\s+/g,' ').slice(0,300)
+              });
+            })();
+        """.trimIndent()
+        view.evaluateJavascript(js) { value ->
+            val text = value?.trim('"')?.replace("\\\"", "\"")?.replace("\\n", " ") ?: "null"
+            events = (events + "页面快照: ${text.take(1200)}").takeLast(LOG_LIMIT)
+            status = "已记录页面快照，请复制全部诊断"
+            showDiagnostics = true
+        }
     }
 
     Scaffold(
@@ -213,7 +259,10 @@ private fun LoginScreen(
                     // the newest distinct lines so a captcha failure is not pushed out.
                     events = (events + line).reversed().distinct().reversed().takeLast(LOG_LIMIT)
                 },
-                onReady = onWebView,
+                onReady = {
+                    webView.value = it
+                    onWebView(it)
+                },
             )
             if (progress in 1..99) {
                 LinearProgressIndicator(
@@ -247,7 +296,10 @@ private fun LoginScreen(
                                 modifier = Modifier.padding(horizontal = 8.dp),
                             )
                         }
-                        TextButton(onClick = ::copyDiagnostics) { Text("复制全部诊断") }
+                        androidx.compose.foundation.layout.Row {
+                            TextButton(onClick = ::copyDiagnostics) { Text("复制全部诊断") }
+                            TextButton(onClick = ::snapshotPage) { Text("页面快照") }
+                        }
                     }
                 }
             }
