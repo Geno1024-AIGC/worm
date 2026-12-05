@@ -47,7 +47,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.geno1024.ai.worm.android.site.Site
 import com.geno1024.ai.worm.android.site.SiteCookies
@@ -150,6 +149,7 @@ class LoginActivity : ComponentActivity() {
 }
 
 private const val LOG_LIMIT = 40
+private const val DIAGNOSTICS_SHOWN = 10
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -208,7 +208,11 @@ private fun LoginScreen(
                 onProgress = { progress = it },
                 onCheck = onCheck,
                 onCaptured = { if (!seen.value) { seen.value = true; status = it } },
-                onEvent = { line -> events = (events + line).takeLast(LOG_LIMIT) },
+                onEvent = { line ->
+                    // Tencent's pages emit hundreds of identical ad/tracker errors; keep
+                    // the newest distinct lines so a captcha failure is not pushed out.
+                    events = (events + line).reversed().distinct().reversed().takeLast(LOG_LIMIT)
+                },
                 onReady = onWebView,
             )
             if (progress in 1..99) {
@@ -233,10 +237,13 @@ private fun LoginScreen(
                         )
                         SelectionContainer {
                             Text(
-                                if (events.isEmpty()) "暂无事件" else events.joinToString("\n"),
+                                if (events.isEmpty()) {
+                                    "暂无事件"
+                                } else {
+                                    // Show the newest lines: the captcha failure is the tail.
+                                    events.takeLast(DIAGNOSTICS_SHOWN).joinToString("\n")
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                maxLines = 10,
-                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 8.dp),
                             )
                         }
@@ -321,8 +328,19 @@ private fun AndroidWebView(
 
                     override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
                         val level = consoleMessage?.messageLevel()?.name ?: "LOG"
-                        onEvent("控制台 $level: ${consoleMessage?.message()?.take(300)}")
+                        val where = consoleMessage?.let { "${it.sourceId()}:${it.lineNumber()}" }.orEmpty()
+                        onEvent("控制台 $level [$where]: ${consoleMessage?.message()?.take(500)}")
                         return true
+                    }
+
+                    override fun onJsAlert(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        result: android.webkit.JsResult?,
+                    ): Boolean {
+                        onEvent("页面弹窗: ${message.orEmpty().take(500)}")
+                        return false
                     }
 
                     // QQ's SMS/new-device step may open a new window. A new WebView in a
@@ -380,6 +398,18 @@ private fun AndroidWebView(
                                 override fun onCloseWindow(window: WebView?) {
                                     popupDialog.value?.dismiss()
                                 }
+
+                                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                                    val level = consoleMessage?.messageLevel()?.name ?: "LOG"
+                                    val where = consoleMessage?.let {
+                                        "${it.sourceId()}:${it.lineNumber()}"
+                                    }.orEmpty()
+                                    onEvent(
+                                        "弹窗控制台 $level [$where]: " +
+                                            consoleMessage?.message()?.take(500),
+                                    )
+                                    return true
+                                }
                             }
                         }
                         val dialog = Dialog(target.context).apply {
@@ -432,12 +462,22 @@ private fun AndroidWebView(
                         request: WebResourceRequest?,
                         error: WebResourceError?,
                     ) {
-                        if (request?.isForMainFrame == true) {
-                            onEvent(
-                                "加载错误 ${error?.errorCode}: ${error?.description} @ " +
-                                    request.url.toString().take(300),
-                            )
-                        }
+                        val url = request?.url?.toString().orEmpty()
+                        val where = if (request?.isForMainFrame == true) "主文档" else "子资源"
+                        onEvent(
+                            "加载错误($where) ${error?.errorCode}: ${error?.description} @ " +
+                                url.take(300),
+                        )
+                    }
+
+                    override fun onReceivedSslError(
+                        view: WebView?,
+                        handler: android.webkit.SslErrorHandler?,
+                        error: android.net.http.SslError?,
+                    ) {
+                        onEvent("证书错误 @ ${error?.url.orEmpty().take(300)}: ${error?.primaryError}")
+                        // Keep the secure default: never bypass a bad certificate.
+                        handler?.cancel()
                     }
 
                     override fun onReceivedHttpError(
