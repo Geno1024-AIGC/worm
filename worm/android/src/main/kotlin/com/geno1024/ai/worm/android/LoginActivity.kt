@@ -361,6 +361,16 @@ private fun AndroidWebView(
                 // QQ's login page is an HTTP top-level page with an HTTPS login iframe;
                 // allow the mixed/insecure pieces so the iframe's scripts can finish.
                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                if (site == Site.QQ) {
+                    // i.qq.com is a desktop page with no viewport meta. Without wide
+                    // viewport the nested ptlogin/new-device verify overlay can render
+                    // off-screen while its JS still reports "exposed".
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = true
+                    settings.setSupportZoom(true)
+                    settings.builtInZoomControls = true
+                    settings.displayZoomControls = false
+                }
                 // QQ/Zhihu/Facebook all behave better without the WebView markers: QQ's
                 // login captcha can stall in a marked WebView, and others swap/blank the
                 // form. Keep the real device and Chrome version, drop only the markers so
