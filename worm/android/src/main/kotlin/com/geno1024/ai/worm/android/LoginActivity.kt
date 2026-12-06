@@ -154,6 +154,38 @@ class LoginActivity : ComponentActivity() {
 private const val LOG_LIMIT = 40
 private const val DIAGNOSTICS_SHOWN = 10
 
+// ptlogin's new-device SMS verify iframe is sometimes inserted with height 0 in
+// WebView (JS reports "exposed" but nothing is visible). Force it to fill the
+// screen so the user can complete verification.
+private val QQ_VERIFY_IFRAME_FIX_JS = """
+(function() {
+  if (window.__wormFixVerifyIframe) return;
+  window.__wormFixVerifyIframe = setInterval(function() {
+    try {
+      var frames = document.querySelectorAll('iframe[src*="/web/verify/iframe"]');
+      for (var i = 0; i < frames.length; i++) {
+        var f = frames[i];
+        var h = f.getBoundingClientRect().height;
+        if (h < 80) {
+          f.style.height = '100vh';
+          f.style.minHeight = '420px';
+          f.style.width = '100%';
+          f.style.position = 'fixed';
+          f.style.left = '0';
+          f.style.top = '0';
+          f.style.bottom = '0';
+          f.style.zIndex = '2147483647';
+          f.style.display = 'block';
+          f.style.opacity = '1';
+          f.style.visibility = 'visible';
+          document.body.style.overflow = 'hidden';
+        }
+      }
+    } catch (e) {}
+  }, 400);
+})();
+""".trimIndent()
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 @SuppressLint("SetJavaScriptEnabled")
@@ -367,19 +399,8 @@ private fun AndroidWebView(
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.javaScriptCanOpenWindowsAutomatically = true
-                // QQ's login page is an HTTP top-level page with an HTTPS login iframe;
-                // allow the mixed/insecure pieces so the iframe's scripts can finish.
+                // QQ's login flow can involve mixed-content hops/iframes.
                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                if (site == Site.QQ) {
-                    // i.qq.com is a desktop page with no viewport meta. Without wide
-                    // viewport the nested ptlogin/new-device verify overlay can render
-                    // off-screen while its JS still reports "exposed".
-                    settings.useWideViewPort = true
-                    settings.loadWithOverviewMode = true
-                    settings.setSupportZoom(true)
-                    settings.builtInZoomControls = true
-                    settings.displayZoomControls = false
-                }
                 // QQ/Zhihu/Facebook all behave better without the WebView markers: QQ's
                 // login captcha can stall in a marked WebView, and others swap/blank the
                 // form. Keep the real device and Chrome version, drop only the markers so
@@ -516,6 +537,7 @@ private fun AndroidWebView(
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         onEvent("页面完成: ${url.orEmpty().take(300)}")
+                        if (site == Site.QQ) view?.evaluateJavascript(QQ_VERIFY_IFRAME_FIX_JS, null)
                         check()
                     }
 
