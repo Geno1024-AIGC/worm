@@ -25,8 +25,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
@@ -280,21 +283,27 @@ private fun LoginScreen(
                     )
                     if (showDiagnostics) {
                         Text(
-                            "诊断（最近 ${events.size} 条）",
+                            "诊断（最近 ${events.size} 条，可上下滑动）",
                             style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                         SelectionContainer {
-                            Text(
-                                if (events.isEmpty()) {
-                                    "暂无事件"
-                                } else {
-                                    // Show the newest lines: the captcha failure is the tail.
-                                    events.takeLast(DIAGNOSTICS_SHOWN).joinToString("\n")
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .heightIn(max = 180.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 8.dp),
+                            ) {
+                                Text(
+                                    if (events.isEmpty()) {
+                                        "暂无事件"
+                                    } else {
+                                        // Show the newest lines: the captcha failure is the tail.
+                                        events.takeLast(DIAGNOSTICS_SHOWN).joinToString("\n")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                         androidx.compose.foundation.layout.Row {
                             TextButton(onClick = ::copyDiagnostics) { Text("复制全部诊断") }
