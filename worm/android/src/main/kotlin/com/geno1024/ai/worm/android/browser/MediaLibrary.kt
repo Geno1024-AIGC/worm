@@ -111,7 +111,9 @@ class MediaLibrary(
             path = folder,
             directories = sortDirectoriesByTime(
                 files.filter { it.isDirectory() }.mapNotNull { dir ->
-                    dir.name?.let { DirectoryEntry(it, newestAtSaf(dir, childFolder(folder, it))) }
+                    dir.name?.let { name ->
+                        DirectoryEntry(name, dir.lastModified().takeIf { it > 0 })
+                    }
                 },
             ),
             media = files.filter { it.isFile() }.mapNotNull { document ->
@@ -139,7 +141,7 @@ class MediaLibrary(
             path = folder,
             directories = sortDirectoriesByTime(
                 files.filter { it.isDirectory() }.map { dir ->
-                    DirectoryEntry(dir.name, newestAtPrivate(root, dir, childFolder(folder, dir.name)))
+                    DirectoryEntry(dir.name, dir.lastModified().takeIf { it > 0 })
                 },
             ),
             media = files.filter { it.isFile() }.mapNotNull { file ->
@@ -156,27 +158,4 @@ class MediaLibrary(
             }.let(::sortMediaByTime),
         )
     }
-
-    /** Newest mtime anywhere under a SAF folder; unreadable providers simply have no time. */
-    private fun newestAtSaf(dir: DocumentFile, prefix: String): Long? = runCatching {
-        val children = dir.listFiles()
-        val direct = children.filter { it.isFile() }.mapNotNull { document ->
-            val name = document.name ?: return@mapNotNull null
-            manifestMillis(mediaTimes.secondsAt(childFolder(prefix, name)))
-                ?: document.lastModified().takeIf { it > 0 }
-        }
-        val nested = children.filter { it.isDirectory() }.mapNotNull { child ->
-            child.name?.let { name -> newestAtSaf(child, childFolder(prefix, name)) }
-        }
-        (direct + nested).maxOrNull()
-    }.getOrNull()
-
-    private fun newestAtPrivate(root: File, dir: File, prefix: String): Long? = runCatching {
-        dir.walkTopDown().filter { it.isFile() }
-            .mapNotNull { file ->
-                manifestMillis(mediaTimes.secondsAt(childFolder(prefix, file.toRelativeString(root))))
-                    ?: file.lastModified().takeIf { it > 0 }
-            }
-            .maxOrNull()
-    }.getOrNull()
 }
