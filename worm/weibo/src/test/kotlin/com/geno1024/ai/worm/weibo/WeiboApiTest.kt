@@ -58,6 +58,33 @@ class WeiboApiTest {
     }
 
     @Test
+    fun `a post with several images assigns distinct suggested names`() {
+        val body = """
+            {"ok":1,"data":{"cards":[{"mblog":{"id":"w9","created_at":"1700000000",
+              "pics":[
+                {"url":"https://ww2.sinaimg.cn/orj360/aaa.jpg","large":{"url":"https://ww2.sinaimg.cn/large/aaa.jpg"}},
+                {"url":"https://ww2.sinaimg.cn/orj360/bbb.jpg","large":{"url":"https://ww2.sinaimg.cn/large/bbb.jpg"}},
+                {"url":"https://ww2.sinaimg.cn/orj360/ccc.jpg","large":{"url":"https://ww2.sinaimg.cn/large/ccc.jpg"}}
+              ]}}]}}
+        """.trimIndent()
+        val media = parseWeiboListPage(body, "12345", WEIBO_REFERER, 1_700_000_000L)
+            .posts.single().media
+        assertEquals(3, media.size)
+        assertEquals(
+            listOf("w9", "w9-2", "w9-3"),
+            media.map { it.suggestedName },
+        )
+        assertEquals(
+            listOf(
+                "https://ww2.sinaimg.cn/large/aaa.jpg",
+                "https://ww2.sinaimg.cn/large/bbb.jpg",
+                "https://ww2.sinaimg.cn/large/ccc.jpg",
+            ),
+            media.map { it.url },
+        )
+    }
+
+    @Test
     fun `web timeline url and headers target the logged-in profile`() {
         assertEquals(
             "https://weibo.com/ajax/statuses/mymblog?uid=12345&page=3&feature=0",

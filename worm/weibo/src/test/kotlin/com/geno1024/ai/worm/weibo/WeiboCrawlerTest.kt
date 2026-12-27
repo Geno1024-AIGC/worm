@@ -105,6 +105,30 @@ class WeiboCrawlerTest {
     }
 
     @Test
+    fun `every image of a multi-image post is saved under a distinct name`(@TempDir temp: File) = runBlocking {
+        val multiPage = """
+            {"ok":1,"data":{"cardlistInfo":{"total":20},"cards":[
+              {"card_type":9,"mblog":{"id":"w9","created_at":"1700000000","text":"<p>album</p>",
+                "pics":[
+                  {"large":{"url":"https://ww2.sinaimg.cn/large/aaa.jpg"}},
+                  {"large":{"url":"https://ww2.sinaimg.cn/large/bbb.jpg"}},
+                  {"large":{"url":"https://ww2.sinaimg.cn/large/ccc.jpg"}}
+                ]}}
+            ]}}
+        """.trimIndent()
+        val report = crawler(FakeHttp(listOf(multiPage, emptyPage)), temp).collect(
+            CrawlRequest("12345"), CrawlSession(emptyMap()),
+            DirectoryMediaSink(File(temp, "media")),
+        )
+        assertEquals(3, report.items.size)
+        assertEquals(3, report.saved.size)
+        assertEquals(
+            setOf("w9.jpg", "w9-2.jpg", "w9-3.jpg"),
+            File(temp, "media/weibo/12345/image").listFiles()?.map { it.name }?.toSet(),
+        )
+    }
+
+    @Test
     fun `incremental crawl skips posts before the watermark`(@TempDir temp: File) = runBlocking {
         val report = crawler(FakeHttp(listOf(firstPage)), temp).collect(
             CrawlRequest("12345", since = 1_700_000_001L),
